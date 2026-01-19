@@ -1,0 +1,134 @@
+import torch
+from torch import nn
+from einops import rearrange
+
+from route_language_encoder.vocabulary_encoder.vocabulary import VOCAB, DISTANCE_VOCAB
+
+
+class VocabularyRouteEncoder(nn.Module):
+    def __init__(self, hidden_dim, max_route_steps=10, max_step_length=12):
+        super().__init__()
+
+        self.max_route_steps = max_route_steps
+        self.max_step_length = max_step_length
+
+        self.max_distance_vocab_value = max(DISTANCE_VOCAB.values())
+        max_vocab_value = max(max(VOCAB.values()), self.max_distance_vocab_value)
+        # vocababulary size: +1 for zero-indexing, +1 for distances > max in DISTANCE_VOCAB
+        vocab_size = max_vocab_value + 1 + 1
+
+        self.token_emb = nn.Embedding(vocab_size, hidden_dim)
+        self.pos_token_emb = nn.Embedding(
+            self.max_step_length, hidden_dim, padding_idx=VOCAB["[PAD]"]
+        )
+        self.pos_steps_emb = nn.Embedding(self.max_route_steps, hidden_dim)
+
+    def forward(self, route_descriptions: list[str]) -> torch.Tensor:
+        """
+        Encodes a batch of route descriptions and generates one embedding per route.
+        Args:
+            route_descriptions (list[str]): -> route description (str) -> list of steps (str; separated by ';')
+        Returns:
+            torch.Tensor: A tensor of shape (n_routes, hidden_dim) representing the encoded route descriptions
+        """
+        device = self.token_emb.weight.device
+        # ----------------------------
+        # Tokenize route descriptions
+        # ----------------------------
+        # token_ids: [n_routes, n_steps, n_tokens] with n_tokens = n_words
+        # tokens_mask: [n_routes, n_steps, n_tokens] -> Convention: True for valid tokens, False for padding
+        token_ids, tokens_mask = self.tokenize_routes(route_descriptions)
+        token_ids = token_ids.to(device)
+        tokens_mask = tokens_mask.to(device)
+        steps_mask = torch.sum(tokens_mask, dim=-1) > 0  # [n_routes, n_steps]
+
+        # ----------------------------
+        # Process token dimension
+        # ----------------------------
+        # Positional embeddings for tokens (words in steps)
+        pos_tokens = torch.arange(self.max_step_length, device=device)
+        pos_tokens_emb = self.pos_token_emb(pos_tokens)[
+            None, None, :, :
+        ]  # [1,1,n_tokens,dim]
+
+        x = (
+            self.token_emb(token_ids) + pos_tokens_emb
+        )  # [n_routes,n_steps,n_tokens,dim]
+
+        # Masked mean pooling over tokens
+        tokens_mask = tokens_mask.unsqueeze(-1)  # [n_routes,n_steps,n_tokens,1]
+        x = (x * tokens_mask).sum(dim=2) / tokens_mask.sum(dim=2).clamp(
+            min=1
+        )  # [n_routes,n_steps,dim]
+
+        # ----------------------------
+        # Process steps dimension
+        # ----------------------------
+        # Positional embeddings for routing steps
+        pos_steps = torch.arange(self.max_route_steps, device=device)
+        pos_steps_emb = self.pos_steps_emb(pos_steps)[None, :, :]  # [1,n_steps,dim]
+        x = x + pos_steps_emb  # [n_routes,n_steps,dim]
+
+        # Masked mean pooling over steps
+        mask = steps_mask.unsqueeze(-1)  # [n_routes,n_steps,1]
+        x = (x * mask).sum(dim=1) / mask.sum(dim=1).clamp(min=1)  # [n_routes,dim]
+
+        return x  # [n_routes, dim]
+
+    def separate_steps(self, route_description: str) -> list[str]:
+        return [step.strip() for step in route_description.split(";")]
+
+    def tokenize_routes(
+        self, route_descriptions: list[str]
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        """
+        Processes and tokenizes a batch of route descriptions.
+
+        Args:
+            route_descriptions (list[str]): List of route descriptions, each as a single string.
+        Returns (tuple[torch.Tensor, torch.Tensor]):
+            token_ids (n_routes, max_route_steps, max_step_length): Token IDs.
+            mask (n_routes, max_route_steps, max_step_length): Boolean tensor of the same shape indicating valid tokens.
+        """
+        n_routes = len(route_descriptions)
+        token_ids = torch.full(
+            (n_routes, self.max_route_steps, self.max_step_length),
+            VOCAB["[PAD]"],
+            dtype=torch.long,
+        )
+        mask = torch.zeros(
+            (n_routes, self.max_route_steps, self.max_step_length), dtype=torch.bool
+        )
+
+        for r, route in enumerate(route_descriptions):
+            steps = self.separate_steps(route)
+            for s, step in enumerate(steps[: self.max_route_steps]):
+                tokens = self.tokenize_step(step)[: self.max_step_length]
+                token_ids[r, s, : len(tokens)] = torch.tensor(tokens)
+                mask[r, s, : len(tokens)] = True
+        return token_ids, mask
+
+    def tokenize_step(self, step: str) -> list[int]:
+        """
+        Tokenizes a single route step into a list of token IDs.
+        Args:
+            step (str): A single route step as a string.
+        Returns:
+            list[int]: A list of token IDs representing the tokenized words of the routing step.
+        """
+        step = step.lower()
+        step = step.replace(",", " ,")
+        step = step.replace("-", " ")
+        words = step.split()
+        tokens = [VOCAB["[CLS]"]]
+
+        for w in words:
+            if w.isdigit():
+                tokens.append(DISTANCE_VOCAB.get(w, self.max_distance_vocab_value + 1))
+            else:
+                tokens.append(VOCAB.get(w, VOCAB["[UNK]"]))
+                if tokens[-1] == VOCAB["[UNK]"]:
+                    print(f"Unknown word '{w}' encountered during tokenization")
+
+        tokens.append(VOCAB["[SEP]"])
+        return tokens
