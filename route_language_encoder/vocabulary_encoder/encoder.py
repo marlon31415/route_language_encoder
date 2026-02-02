@@ -1,13 +1,18 @@
 from timm.models.layers import Mlp
 import torch
 from torch import nn
-from einops import rearrange
+from typing import NamedTuple, Optional
 
 from route_language_encoder.vocabulary_encoder.vocabulary import VOCAB, DISTANCE_VOCAB
 
 
+class EncoderOutput(NamedTuple):
+    x: torch.Tensor
+    steps_mask: Optional[torch.Tensor] = None
+
+
 class VocabularyRouteEncoder(nn.Module):
-    def __init__(self, hidden_dim, max_route_steps=10, max_step_length=12):
+    def __init__(self, hidden_dim, max_route_steps=20, max_step_length=12):
         super().__init__()
 
         self.max_route_steps = max_route_steps
@@ -34,15 +39,20 @@ class VocabularyRouteEncoder(nn.Module):
     def forward(
         self,
         route_descriptions: list[str],
-        route_maneuver_positions: torch.Tensor
-    )
+        route_maneuver_positions: torch.Tensor,
+        output_steps: bool = False,
+    ) -> EncoderOutput:
         """
         Encodes a batch of route descriptions and generates one embedding per route.
         Args:
             route_descriptions (list[str]): -> route description (str) -> list of steps (str; separated by ';')
             route_maneuver_positions (torch.Tensor): (n_routes, n_maneuvers, 2) Tensor indicating positions of maneuvers/steps in the routes.
+            output_steps (bool): If True, returns embeddings for each step instead of a single embedding per route.
         Returns:
-            torch.Tensor: A tensor of shape (n_routes, hidden_dim) representing the encoded route descriptions
+            EncoderOutput: NamedTuple containing:
+                - x (torch.Tensor): A tensor of shape (n_routes, hidden_dim) if output_steps is False,
+                                    otherwise (n_routes, n_steps, hidden_dim) representing the encoded route descriptions
+                - steps_mask (Optional[torch.Tensor]): A mask tensor indicating valid steps if output_steps is True, otherwise None
         """
         device = self.token_emb.weight.device
         # ----------------------------
@@ -50,10 +60,11 @@ class VocabularyRouteEncoder(nn.Module):
         # ----------------------------
         # token_ids: [n_routes, n_steps, n_tokens] with n_tokens = n_words
         # tokens_mask: [n_routes, n_steps, n_tokens] -> Convention: True for valid tokens, False for padding
+        # steps_mask: [n_routes, n_steps] -> Convention: True for valid steps, False for padding
         token_ids, tokens_mask = self.tokenize_routes(route_descriptions)
         token_ids = token_ids.to(device)
         tokens_mask = tokens_mask.to(device)
-        steps_mask = torch.sum(tokens_mask, dim=-1) > 0  # [n_routes, n_steps]
+        steps_mask = torch.sum(tokens_mask, dim=-1) > 0
 
         # ----------------------------
         # Process token dimension
@@ -84,12 +95,16 @@ class VocabularyRouteEncoder(nn.Module):
         ]  # [1,n_steps,dim]
         steps_position_emb = self.steps_position_emb(route_maneuver_positions)
         x = x + steps_positional_emb + steps_position_emb  # [n_routes,n_steps,dim]
+        if output_steps:
+            assert x.ndim == 3
+            return EncoderOutput(x=x, steps_mask=~steps_mask.bool())
 
         # Masked mean pooling over steps
         mask = steps_mask.unsqueeze(-1)  # [n_routes,n_steps,1]
         x = (x * mask).sum(dim=1) / mask.sum(dim=1).clamp(min=1)  # [n_routes,dim]
+        assert x.ndim == 2
 
-        return x  # [n_routes, dim]
+        return EncoderOutput(x=x)
 
     def separate_steps(self, route_description: str) -> list[str]:
         return [step.strip() for step in route_description.split(";")]
