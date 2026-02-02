@@ -18,12 +18,10 @@ class VocabularyRouteEncoder(nn.Module):
         vocab_size = max_vocab_value + 1 + 1
 
         self.token_emb = nn.Embedding(vocab_size, hidden_dim)
-        self.pos_token_emb = nn.Embedding(
+        self.token_positional_emb = nn.Embedding(
             self.max_step_length, hidden_dim, padding_idx=VOCAB["[PAD]"]
         )
-        self.pos_steps_emb = nn.Embedding(self.max_route_steps, hidden_dim)
-
-    def forward(self, route_descriptions: list[str]) -> torch.Tensor:
+        self.steps_positional_emb = nn.Embedding(self.max_route_steps, hidden_dim)
         """
         Encodes a batch of route descriptions and generates one embedding per route.
         Args:
@@ -46,13 +44,13 @@ class VocabularyRouteEncoder(nn.Module):
         # Process token dimension
         # ----------------------------
         # Positional embeddings for tokens (words in steps)
-        pos_tokens = torch.arange(self.max_step_length, device=device)
-        pos_tokens_emb = self.pos_token_emb(pos_tokens)[
+        step_arange = torch.arange(self.max_step_length, device=device)
+        tokens_positional_emb = self.token_positional_emb(step_arange)[
             None, None, :, :
         ]  # [1,1,n_tokens,dim]
 
         x = (
-            self.token_emb(token_ids) + pos_tokens_emb
+            self.token_emb(token_ids) + tokens_positional_emb
         )  # [n_routes,n_steps,n_tokens,dim]
 
         # Masked mean pooling over tokens
@@ -65,9 +63,11 @@ class VocabularyRouteEncoder(nn.Module):
         # Process steps dimension
         # ----------------------------
         # Positional embeddings for routing steps
-        pos_steps = torch.arange(self.max_route_steps, device=device)
-        pos_steps_emb = self.pos_steps_emb(pos_steps)[None, :, :]  # [1,n_steps,dim]
-        x = x + pos_steps_emb  # [n_routes,n_steps,dim]
+        steps_arange = torch.arange(self.max_route_steps, device=device)
+        steps_positional_emb = self.steps_positional_emb(steps_arange)[
+            None, :, :
+        ]  # [1,n_steps,dim]
+        x = x + steps_positional_emb  # [n_routes,n_steps,dim]
 
         # Masked mean pooling over steps
         mask = steps_mask.unsqueeze(-1)  # [n_routes,n_steps,1]
