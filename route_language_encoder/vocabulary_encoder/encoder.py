@@ -1,3 +1,4 @@
+from timm.models.layers import Mlp
 import torch
 from torch import nn
 from einops import rearrange
@@ -22,10 +23,24 @@ class VocabularyRouteEncoder(nn.Module):
             self.max_step_length, hidden_dim, padding_idx=VOCAB["[PAD]"]
         )
         self.steps_positional_emb = nn.Embedding(self.max_route_steps, hidden_dim)
+        self.steps_position_emb = Mlp(
+            in_features=2,
+            hidden_features=hidden_dim,
+            out_features=hidden_dim,
+            act_layer=nn.GELU,
+            drop=0.0,
+        )
+
+    def forward(
+        self,
+        route_descriptions: list[str],
+        route_maneuver_positions: torch.Tensor
+    )
         """
         Encodes a batch of route descriptions and generates one embedding per route.
         Args:
             route_descriptions (list[str]): -> route description (str) -> list of steps (str; separated by ';')
+            route_maneuver_positions (torch.Tensor): (n_routes, n_maneuvers, 2) Tensor indicating positions of maneuvers/steps in the routes.
         Returns:
             torch.Tensor: A tensor of shape (n_routes, hidden_dim) representing the encoded route descriptions
         """
@@ -67,7 +82,8 @@ class VocabularyRouteEncoder(nn.Module):
         steps_positional_emb = self.steps_positional_emb(steps_arange)[
             None, :, :
         ]  # [1,n_steps,dim]
-        x = x + steps_positional_emb  # [n_routes,n_steps,dim]
+        steps_position_emb = self.steps_position_emb(route_maneuver_positions)
+        x = x + steps_positional_emb + steps_position_emb  # [n_routes,n_steps,dim]
 
         # Masked mean pooling over steps
         mask = steps_mask.unsqueeze(-1)  # [n_routes,n_steps,1]
