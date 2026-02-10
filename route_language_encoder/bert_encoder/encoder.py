@@ -15,7 +15,7 @@ import torch.nn as nn
 from timm.layers import Mlp
 from transformers import AutoTokenizer, AutoModel
 
-from route_language_encoder.utils.encoder_utils import EncoderOutput
+from route_language_encoder.utils.encoder_utils import EncoderOutput, separate_steps
 
 
 class RouteTextEncoder(nn.Module):
@@ -45,7 +45,7 @@ class RouteTextEncoder(nn.Module):
         self, route_descriptions, route_maneuver_positions, pool_level="route"
     ) -> EncoderOutput:
         """
-        route_descriptions: List[List[str]] - each inner list is a route with multiple steps
+        route_descriptions (List[str]): -> route description (str) -> steps (str; separated by ';')
         route_maneuver_positions (torch.Tensor): (B, max_steps, 2) positions of maneuvers/steps
         pool_level: "step" or "route"
             - "step": return batched embeddings per step, shape (B, max_steps, H)
@@ -62,7 +62,8 @@ class RouteTextEncoder(nn.Module):
             f"but got {route_maneuver_positions.shape[1]}"
         )
         truncated_routes = [
-            route[: self.max_route_steps] for route in route_descriptions
+            separate_steps(route)[: self.max_route_steps]
+            for route in route_descriptions
         ]
         # Flatten all steps
         flat_routes = [step for route in truncated_routes for step in route]
@@ -127,14 +128,8 @@ if __name__ == "__main__":
     encoder = RouteTextEncoder(freeze=False)
 
     routes = [
-        [
-            "In 50 meters turn right onto Pine Street.",
-            "Continue straight for 200 meters.",
-            "Turn left.",
-        ],
-        [
-            "Keep left and merge onto Highway 101.",
-        ],
+        "In 50 meters turn right onto Pine Street; Continue straight for 200 meters; Turn left",
+        "Keep left and merge onto Highway 101",
     ]
     route_positions = torch.zeros((2, 3, 2))
 

@@ -41,8 +41,8 @@ class TestBertEncoder(unittest.TestCase):
         encoder = RouteTextEncoder(model_name="dummy", freeze=True)
 
         routes = [
-            ["turn left", "continue straight"],
-            ["merge right"],
+            "turn left; continue straight",
+            "merge right",
         ]
         route_positions = torch.zeros((2, 20, 2))
 
@@ -65,8 +65,8 @@ class TestBertEncoder(unittest.TestCase):
         encoder = RouteTextEncoder(model_name="dummy", freeze=False, max_route_steps=2)
 
         routes = [
-            ["turn left", "continue straight", "merge right"],
-            ["merge right"],
+            "turn left; continue straight; merge right",
+            "merge right",
         ]
         route_positions = torch.zeros((2, 20, 2))
 
