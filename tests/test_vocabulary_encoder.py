@@ -17,7 +17,7 @@ class TestVocabularyEncoder(unittest.TestCase):
         ]
         route_positions = torch.zeros((2, 4, 2))
 
-        step_output = encoder(routes, route_positions, output_steps=True)
+        step_output = encoder(routes, route_positions, pool_level="step")
         self.assertEqual(step_output.x.shape, (2, 4, 8))
         self.assertEqual(step_output.steps_mask.shape, (2, 4))
         expected_mask = torch.tensor(
@@ -28,7 +28,7 @@ class TestVocabularyEncoder(unittest.TestCase):
         )
         self.assertTrue(torch.equal(step_output.steps_mask, expected_mask))
 
-        route_output = encoder(routes, route_positions, output_steps=False)
+        route_output = encoder(routes, route_positions, pool_level="route")
         self.assertEqual(route_output.x.shape, (2, 8))
         self.assertIsNone(route_output.steps_mask)
 

@@ -35,19 +35,19 @@ class VocabularyRouteEncoder(nn.Module):
         self,
         route_descriptions: list[str],
         route_maneuver_positions: torch.Tensor,
-        output_steps: bool = False,
+        pool_level: str = "route",
     ) -> EncoderOutput:
         """
         Encodes a batch of route descriptions and generates one embedding per route.
         Args:
             route_descriptions (list[str]): -> route description (str) -> list of steps (str; separated by ';')
             route_maneuver_positions (torch.Tensor): (n_routes, n_maneuvers, 2) Tensor indicating positions of maneuvers/steps in the routes.
-            output_steps (bool): If True, returns embeddings for each step instead of a single embedding per route.
+            pool_level (str): "step" or "route" to control output granularity.
         Returns:
             EncoderOutput: NamedTuple containing:
-                - x (torch.Tensor): A tensor of shape (n_routes, hidden_dim) if output_steps is False,
+                - x (torch.Tensor): A tensor of shape (n_routes, hidden_dim) if pool_level is "route",
                                     otherwise (n_routes, n_steps, hidden_dim) representing the encoded route descriptions
-                - steps_mask (Optional[torch.Tensor]): A mask tensor indicating valid steps if output_steps is True, otherwise None
+                - steps_mask (Optional[torch.Tensor]): A mask tensor indicating valid steps if pool_level is "step", otherwise None
         """
         device = self.token_emb.weight.device
         # ----------------------------
@@ -90,9 +90,12 @@ class VocabularyRouteEncoder(nn.Module):
         ]  # [1,n_steps,dim]
         steps_position_emb = self.steps_position_emb(route_maneuver_positions)
         x = x + steps_positional_emb + steps_position_emb  # [n_routes,n_steps,dim]
-        if output_steps:
+        if pool_level == "step":
             assert x.ndim == 3
             return EncoderOutput(x=x, steps_mask=~steps_mask.bool())
+
+        if pool_level != "route":
+            raise ValueError(f"pool_level must be 'step' or 'route', got {pool_level}")
 
         # Masked mean pooling over steps
         mask = steps_mask.unsqueeze(-1)  # [n_routes,n_steps,1]
