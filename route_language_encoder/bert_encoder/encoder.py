@@ -12,6 +12,7 @@
 
 import torch
 import torch.nn as nn
+from timm.layers import Mlp
 from transformers import AutoTokenizer, AutoModel
 
 from route_language_encoder.utils.encoder_utils import EncoderOutput
@@ -25,14 +26,24 @@ class RouteTextEncoder(nn.Module):
         self.bert = AutoModel.from_pretrained(model_name)
 
         self.hidden_dim = self.bert.config.hidden_size
+        self.steps_position_emb = Mlp(
+            in_features=2,
+            hidden_features=self.hidden_dim,
+            out_features=self.hidden_dim,
+            act_layer=nn.GELU,
+            drop=0.0,
+        )
 
         if freeze:
             for p in self.bert.parameters():
                 p.requires_grad = False
 
-    def forward(self, route_descriptions, pool_level="route") -> EncoderOutput:
+    def forward(
+        self, route_descriptions, route_maneuver_positions, pool_level="route"
+    ) -> EncoderOutput:
         """
         route_descriptions: List[List[str]] - each inner list is a route with multiple steps
+        route_maneuver_positions (torch.Tensor): (B, max_steps, 2) positions of maneuvers/steps
         pool_level: "step" or "route"
             - "step": return batched embeddings per step, shape (B, max_steps, H)
             - "route": return one embedding per route, shape (B, H)
@@ -63,37 +74,39 @@ class RouteTextEncoder(nn.Module):
         counts = mask.sum(dim=1)
         step_embeddings = summed / counts  # (num_steps, H)
 
+        # Reshape to (B, max_steps, H) with padding
+        max_steps = max(route_lengths)
+        batch_size = len(route_lengths)
+        padded_embeddings = torch.zeros(
+            batch_size, max_steps, self.hidden_dim, device=step_embeddings.device
+        )
+
+        # Create mask: True for padding, False for valid steps
+        steps_mask = torch.ones(
+            batch_size, max_steps, dtype=torch.bool, device=step_embeddings.device
+        )
+
+        idx = 0
+        for b, length in enumerate(route_lengths):
+            padded_embeddings[b, :length] = step_embeddings[idx : idx + length]
+            steps_mask[b, :length] = False
+            idx += length
+
+        position_input = route_maneuver_positions.to(step_embeddings.device)
+        position_input = position_input[:, :max_steps]
+        padded_embeddings = padded_embeddings + self.steps_position_emb(position_input)
+
         if pool_level == "step":
-            # Reshape to (B, max_steps, H) with padding
-            max_steps = max(route_lengths)
-            batch_size = len(route_lengths)
-            padded_embeddings = torch.zeros(
-                batch_size, max_steps, self.hidden_dim, device=step_embeddings.device
-            )
-
-            # Create mask: True for padding, False for valid steps
-            steps_mask = torch.ones(
-                batch_size, max_steps, dtype=torch.bool, device=step_embeddings.device
-            )
-
-            idx = 0
-            for b, length in enumerate(route_lengths):
-                padded_embeddings[b, :length] = step_embeddings[idx : idx + length]
-                steps_mask[b, :length] = False
-                idx += length
-
             return EncoderOutput(x=padded_embeddings, steps_mask=steps_mask)
 
         elif pool_level == "route":
             # Mean pool steps to get route embeddings
-            route_embeddings = []
-            idx = 0
-            for length in route_lengths:
-                route_emb = step_embeddings[idx : idx + length].mean(dim=0)
-                route_embeddings.append(route_emb)
-                idx += length
-
-            return EncoderOutput(x=torch.stack(route_embeddings))  # (B, H)
+            valid_mask = ~steps_mask
+            mask = valid_mask.unsqueeze(-1)
+            route_embeddings = (padded_embeddings * mask).sum(dim=1) / mask.sum(
+                dim=1
+            ).clamp(min=1)
+            return EncoderOutput(x=route_embeddings)  # (B, H)
 
         else:
             raise ValueError(f"pool_level must be 'step' or 'route', got {pool_level}")
@@ -112,16 +125,17 @@ if __name__ == "__main__":
             "Keep left and merge onto Highway 101.",
         ],
     ]
+    route_positions = torch.zeros((2, 3, 2))
 
     # Step-level embeddings
-    step_output = encoder(routes, pool_level="step")
+    step_output = encoder(routes, route_positions, pool_level="step")
     print(f"Step embeddings shape: {step_output.x.shape}")
     print(f"Step mask shape: {step_output.steps_mask.shape}")
     print(f"Step mask: {step_output.steps_mask}")
     # (B, max_steps, 512) → (2, 3, 512) → batch=2, max_steps=3
 
     # Route-level embeddings
-    route_output = encoder(routes, pool_level="route")
+    route_output = encoder(routes, route_positions, pool_level="route")
     print(f"Route embeddings shape: {route_output.x.shape}")
     print(f"Route mask: {route_output.steps_mask}")
     # (2, 512) → 2 routes

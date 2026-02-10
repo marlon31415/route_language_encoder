@@ -44,14 +44,15 @@ class TestBertEncoder(unittest.TestCase):
             ["turn left", "continue straight"],
             ["merge right"],
         ]
+        route_positions = torch.zeros((2, 10, 2))
 
-        step_output = encoder(routes, pool_level="step")
+        step_output = encoder(routes, route_positions, pool_level="step")
         self.assertEqual(step_output.x.shape, (2, 2, 8))
         self.assertEqual(step_output.steps_mask.shape, (2, 2))
         expected_mask = torch.tensor([[False, False], [False, True]])
         self.assertTrue(torch.equal(step_output.steps_mask, expected_mask))
 
-        route_output = encoder(routes, pool_level="route")
+        route_output = encoder(routes, route_positions, pool_level="route")
         self.assertEqual(route_output.x.shape, (2, 8))
         self.assertIsNone(route_output.steps_mask)
 
