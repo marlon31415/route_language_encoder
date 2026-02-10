@@ -1,14 +1,9 @@
-from timm.models.layers import Mlp
+from timm.layers import Mlp
 import torch
 from torch import nn
-from typing import NamedTuple, Optional
 
 from route_language_encoder.vocabulary_encoder.vocabulary import VOCAB, DISTANCE_VOCAB
-
-
-class EncoderOutput(NamedTuple):
-    x: torch.Tensor
-    steps_mask: Optional[torch.Tensor] = None
+from route_language_encoder.utils.encoder_utils import EncoderOutput
 
 
 class VocabularyRouteEncoder(nn.Module):
