@@ -122,26 +122,3 @@ class RouteTextEncoder(nn.Module):
 
         else:
             raise ValueError(f"pool_level must be 'step' or 'route', got {pool_level}")
-
-
-if __name__ == "__main__":
-    encoder = RouteTextEncoder(freeze=False)
-
-    routes = [
-        "In 50 meters turn right onto Pine Street; Continue straight for 200 meters; Turn left",
-        "Keep left and merge onto Highway 101",
-    ]
-    route_positions = torch.zeros((2, 3, 2))
-
-    # Step-level embeddings
-    step_output = encoder(routes, route_positions, pool_level="step")
-    print(f"Step embeddings shape: {step_output.x.shape}")
-    print(f"Step mask shape: {step_output.steps_mask.shape}")
-    print(f"Step mask: {step_output.steps_mask}")
-    # (B, max_steps, 512) → (2, 3, 512) → batch=2, max_steps=3
-
-    # Route-level embeddings
-    route_output = encoder(routes, route_positions, pool_level="route")
-    print(f"Route embeddings shape: {route_output.x.shape}")
-    print(f"Route mask: {route_output.steps_mask}")
-    # (2, 512) → 2 routes
