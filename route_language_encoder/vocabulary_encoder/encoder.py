@@ -3,7 +3,7 @@ import torch
 from torch import nn
 
 from route_language_encoder.vocabulary_encoder.vocabulary import VOCAB, DISTANCE_VOCAB
-from route_language_encoder.utils.encoder_utils import EncoderOutput
+from route_language_encoder.utils.encoder_utils import EncoderOutput, separate_steps
 
 
 class VocabularyRouteEncoder(nn.Module):
@@ -110,9 +110,6 @@ class VocabularyRouteEncoder(nn.Module):
 
         return EncoderOutput(x=x)
 
-    def separate_steps(self, route_description: str) -> list[str]:
-        return [step.strip() for step in route_description.split(";")]
-
     def tokenize_routes(
         self, route_descriptions: list[str]
     ) -> tuple[torch.Tensor, torch.Tensor]:
@@ -136,7 +133,7 @@ class VocabularyRouteEncoder(nn.Module):
         )
 
         for r, route in enumerate(route_descriptions):
-            steps = self.separate_steps(route)
+            steps = separate_steps(route)
             for s, step in enumerate(steps[: self.max_route_steps]):
                 tokens = self.tokenize_step(step)[: self.max_step_length]
                 token_ids[r, s, : len(tokens)] = torch.tensor(tokens)
