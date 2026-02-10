@@ -61,6 +61,12 @@ class VocabularyRouteEncoder(nn.Module):
         tokens_mask = tokens_mask.to(device)
         steps_mask = torch.sum(tokens_mask, dim=-1) > 0
 
+        assert route_maneuver_positions.shape[1] >= self.max_route_steps, (
+            f"route_maneuver_positions must have at least {self.max_route_steps} steps, "
+            f"but got {route_maneuver_positions.shape[1]}"
+        )
+        route_maneuver_positions = route_maneuver_positions[:, : self.max_route_steps]
+
         # ----------------------------
         # Process token dimension
         # ----------------------------

@@ -19,7 +19,9 @@ from route_language_encoder.utils.encoder_utils import EncoderOutput
 
 
 class RouteTextEncoder(nn.Module):
-    def __init__(self, model_name="prajjwal1/bert-small", freeze=False):
+    def __init__(
+        self, model_name="prajjwal1/bert-small", freeze=False, max_route_steps=20
+    ):
         super().__init__()
 
         self.tokenizer = AutoTokenizer.from_pretrained(model_name)
@@ -33,6 +35,7 @@ class RouteTextEncoder(nn.Module):
             act_layer=nn.GELU,
             drop=0.0,
         )
+        self.max_route_steps = max_route_steps
 
         if freeze:
             for p in self.bert.parameters():
@@ -53,12 +56,20 @@ class RouteTextEncoder(nn.Module):
                 - x (torch.Tensor): embeddings
                 - steps_mask (Optional[torch.Tensor]): mask indicating padding (True=padding, False=valid)
         """
+        # Truncate route steps
+        assert route_maneuver_positions.shape[1] >= self.max_route_steps, (
+            f"route_maneuver_positions must have at least {self.max_route_steps} steps, "
+            f"but got {route_maneuver_positions.shape[1]}"
+        )
+        truncated_routes = [
+            route[: self.max_route_steps] for route in route_descriptions
+        ]
         # Flatten all steps
-        flat_texts = [step for route in route_descriptions for step in route]
-        route_lengths = [len(route) for route in route_descriptions]
+        flat_routes = [step for route in truncated_routes for step in route]
+        route_lengths = [len(route) for route in truncated_routes]
 
         enc = self.tokenizer(
-            flat_texts, padding=True, truncation=True, return_tensors="pt"
+            flat_routes, padding=True, truncation=True, return_tensors="pt"
         )
 
         outputs = self.bert(
