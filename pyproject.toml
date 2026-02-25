@@ -22,10 +22,14 @@ classifiers = [
 
 dependencies = [
     "numpy",
+    "torch",
+    "transformers",
+    "timm",
 ]
 
-[tool.setuptools]
-packages = { find = { where = ["."] } }
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["route_language_encoder*"]
 
-[tool.setuptools.package-data]
-route_language_encoder = ["py.typed"]
+[tool.setuptools]
+include-package-data = true
