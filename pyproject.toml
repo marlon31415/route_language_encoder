@@ -23,8 +23,8 @@ classifiers = [
 dependencies = [
     "numpy",
     "torch",
-    "transformers",
-    "timm",
+    "transformers==4.55.4",
+    "timm==1.0.10",
 ]
 
 [tool.setuptools.packages.find]
