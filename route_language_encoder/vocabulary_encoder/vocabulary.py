@@ -150,3 +150,14 @@ DISTANCE_VOCAB = {
     "990": 199,
     "1000": 200,
 }
+
+# Roundabout / rotary exit ordinals.
+#
+# The generator emits "At the roundabout, take exit N" (osrm_client.maneuver_to_instruction).
+# Those ordinals must not share an id space with distances: "N".isdigit() is True, but N is a
+# small integer that is absent from DISTANCE_VOCAB (multiples of 10 only), so before this table
+# existed every exit number collapsed onto the distance-overflow id -- making "take exit 1"
+# indistinguishable from "take exit 4" *and* from "more than 1000 metres away".
+#
+# Ids start above DISTANCE_VOCAB so existing token ids keep their meaning.
+EXIT_VOCAB = {str(i): 210 + i for i in range(1, 9)}  # "1".."8" -> 211..218

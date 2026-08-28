@@ -156,7 +156,7 @@ class VocabularyRouteEncoder(nn.Module):
 
         for w in words:
             if w.isdigit():
-                tokens.append(DISTANCE_VOCAB.get(w, self.max_distance_vocab_value + 1))
+                tokens.append(self._number_token(w, previous=tokens[-1]))
             else:
                 tokens.append(VOCAB.get(w, VOCAB["[UNK]"]))
                 if tokens[-1] == VOCAB["[UNK]"]:
@@ -164,3 +164,24 @@ class VocabularyRouteEncoder(nn.Module):
 
         tokens.append(VOCAB["[SEP]"])
         return tokens
+
+    def _number_token(self, word: str, previous: int) -> int:
+        """Map a digit string to a token, using the preceding token to pick the space.
+
+        Every number in the generated grammar is either a roundabout exit ordinal
+        ("take exit N") or a distance in metres ("in N meters"). They are disjoint
+        quantities and must not share ids: exits are small integers absent from
+        DISTANCE_VOCAB, so routing them through it collapsed every exit number onto the
+        single out-of-range distance bucket.
+        """
+        if previous == VOCAB["exit"]:
+            return EXIT_VOCAB.get(word, self.oov_number_id)
+        if word in DISTANCE_VOCAB:
+            return DISTANCE_VOCAB[word]
+        value = int(word)
+        if value > self.max_distance_key:
+            # Saturate rather than falling into the out-of-vocabulary bucket, so a long
+            # leg still reads as "far" instead of as an unparseable number.
+            return DISTANCE_VOCAB[str(self.max_distance_key)]
+        # In range but not a multiple of 10 -- round to the nearest bucket.
+        return DISTANCE_VOCAB[str(int(round(value / 10.0)) * 10)]
