@@ -1,4 +1,5 @@
 import logging
+from typing import Optional
 
 from timm.layers import Mlp
 import torch
@@ -67,8 +68,11 @@ class VocabularyRouteEncoder(nn.Module):
             )
             self.token_encoder = nn.TransformerEncoder(layer, num_layers=token_encoder_layers)
 
+        # (x, y, cos heading, sin heading). Heading is fed as its cosine/sine rather than
+        # the raw angle so the encoding stays continuous across the +/-pi wrap, matching
+        # how the scene encoder represents agent and lane orientation.
         self.steps_position_emb = Mlp(
-            in_features=2,
+            in_features=4,
             hidden_features=hidden_dim,
             out_features=hidden_dim,
             act_layer=nn.GELU,
@@ -80,6 +84,7 @@ class VocabularyRouteEncoder(nn.Module):
         route_descriptions: list[str],
         route_maneuver_positions: torch.Tensor,
         pool_level: str = "route",
+        route_maneuver_headings: Optional[torch.Tensor] = None,
     ) -> EncoderOutput:
         """
         Encodes a batch of route descriptions and generates one embedding per route.
@@ -87,6 +92,9 @@ class VocabularyRouteEncoder(nn.Module):
             route_descriptions (list[str]): -> route description (str) -> list of steps (str; separated by ';')
             route_maneuver_positions (torch.Tensor): (n_routes, n_maneuvers, 2) Tensor indicating positions of maneuvers/steps in the routes.
             pool_level (str): "step" or "route" to control output granularity.
+            route_maneuver_headings (Optional[torch.Tensor]): (n_routes, n_maneuvers) heading of
+                travel after each maneuver, in the same ego-local frame as the positions. Zeros
+                when unavailable, which the model sees as "pointing straight ahead".
         Returns:
             EncoderOutput: NamedTuple containing:
                 - x (torch.Tensor): A tensor of shape (n_routes, hidden_dim) if pool_level is "route",
@@ -110,6 +118,16 @@ class VocabularyRouteEncoder(nn.Module):
             f"but got {route_maneuver_positions.shape[1]}"
         )
         route_maneuver_positions = route_maneuver_positions[:, : self.max_route_steps]
+        if route_maneuver_headings is None:
+            route_maneuver_headings = torch.zeros(
+                route_maneuver_positions.shape[:2],
+                device=route_maneuver_positions.device,
+                dtype=route_maneuver_positions.dtype,
+            )
+        else:
+            route_maneuver_headings = route_maneuver_headings[
+                :, : self.max_route_steps
+            ].to(device=route_maneuver_positions.device)
 
         # ----------------------------
         # Process token dimension
@@ -141,7 +159,15 @@ class VocabularyRouteEncoder(nn.Module):
         steps_positional_emb = self.steps_positional_emb(steps_arange)[
             None, :, :
         ]  # [1,n_steps,dim]
-        steps_position_emb = self.steps_position_emb(route_maneuver_positions)
+        steps_pose = torch.cat(
+            [
+                route_maneuver_positions,
+                torch.cos(route_maneuver_headings).unsqueeze(-1),
+                torch.sin(route_maneuver_headings).unsqueeze(-1),
+            ],
+            dim=-1,
+        )  # [n_routes, n_steps, 4]
+        steps_position_emb = self.steps_position_emb(steps_pose)
         x = x + steps_positional_emb + steps_position_emb  # [n_routes,n_steps,dim]
         if pool_level == "step":
             assert x.ndim == 3
