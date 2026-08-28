@@ -102,3 +102,59 @@ class TestTokenReadout:
             p.grad.norm().item() for p in enc.token_encoder.parameters() if p.grad is not None
         )
         assert total > 0
+
+
+class TestCumulativeDistances:
+    """OSRM measures each step from the *previous* maneuver; the positions handed to the
+    model alongside the text are ego-relative. Accumulating makes the two agree."""
+
+    def test_distances_accumulate_from_the_route_start(self):
+        from route_language_encoder.utils.encoder_utils import to_cumulative_distances
+
+        got = to_cumulative_distances(
+            "Depart; Turn left in 80 meters; Turn right in 220 meters; "
+            "Arrive at destination in 50 meters"
+        )
+        assert got == (
+            "Depart; Turn left in 80 meters; Turn right in 300 meters; "
+            "Arrive at destination in 350 meters"
+        )
+
+    def test_roundabout_exit_ordinal_is_not_accumulated(self):
+        """"take exit 2" is a bare number; only "in N meters" is a distance."""
+        from route_language_encoder.utils.encoder_utils import to_cumulative_distances
+
+        got = to_cumulative_distances(
+            "Depart; At the roundabout, take exit 2 in 90 meters; "
+            "Arrive on the left in 40 meters"
+        )
+        assert "take exit 2 in 90 meters" in got
+        assert got.endswith("Arrive on the left in 130 meters")
+
+    def test_steps_without_a_distance_pass_through(self):
+        from route_language_encoder.utils.encoder_utils import to_cumulative_distances
+
+        assert to_cumulative_distances("Depart") == "Depart"
+        assert to_cumulative_distances("") == ""
+
+    def test_accumulated_values_tokenize_to_real_distance_buckets(self):
+        """Accumulating pushes values off the raw 10 m grid, so what matters is that the
+        tokenizer still snaps them into the distance range rather than the OOV bucket."""
+        from route_language_encoder.utils.encoder_utils import (
+            separate_steps,
+            to_cumulative_distances,
+        )
+
+        enc = _encoder()
+        distance_ids = set(DISTANCE_VOCAB.values())
+        desc = "; ".join(["Depart"] + [f"Turn left in {d} meters" for d in (90, 210, 270)])
+        seen = 0
+        for step in separate_steps(to_cumulative_distances(desc)):
+            if "meters" not in step:
+                continue
+            # the token before "meters" is the distance
+            tokens = enc.tokenize_step(step)
+            assert tokens[-3] in distance_ids, step
+            assert tokens[-3] != enc.oov_number_id, step
+            seen += 1
+        assert seen == 3
