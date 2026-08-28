@@ -1,28 +1,72 @@
+import logging
+
 from timm.layers import Mlp
 import torch
 from torch import nn
 
-from route_language_encoder.vocabulary_encoder.vocabulary import VOCAB, DISTANCE_VOCAB
+from route_language_encoder.vocabulary_encoder.vocabulary import (
+    VOCAB,
+    DISTANCE_VOCAB,
+    EXIT_VOCAB,
+)
 from route_language_encoder.utils.encoder_utils import EncoderOutput, separate_steps
+
+logger = logging.getLogger(__name__)
 
 
 class VocabularyRouteEncoder(nn.Module):
-    def __init__(self, hidden_dim, max_route_steps=20, max_step_length=12):
+    def __init__(
+        self,
+        hidden_dim,
+        max_route_steps=20,
+        max_step_length=16,
+        token_pool="cls",
+        token_encoder_layers=2,
+        token_encoder_heads=4,
+    ):
         super().__init__()
 
         self.max_route_steps = max_route_steps
         self.max_step_length = max_step_length
+        if token_pool not in ("cls", "mean"):
+            raise ValueError(f"token_pool must be 'cls' or 'mean', got {token_pool}")
+        self.token_pool = token_pool
 
         self.max_distance_vocab_value = max(DISTANCE_VOCAB.values())
-        max_vocab_value = max(max(VOCAB.values()), self.max_distance_vocab_value)
-        # vocababulary size: +1 for zero-indexing, +1 for distances > max in DISTANCE_VOCAB
+        self.max_distance_key = max(int(k) for k in DISTANCE_VOCAB)
+        max_vocab_value = max(
+            max(VOCAB.values()), self.max_distance_vocab_value, max(EXIT_VOCAB.values())
+        )
+        # +1 for zero-indexing, +1 for the out-of-vocabulary numeric bucket
         vocab_size = max_vocab_value + 1 + 1
+        self.oov_number_id = max_vocab_value + 1
+        self._unknown_words = set()
 
         self.token_emb = nn.Embedding(vocab_size, hidden_dim)
-        self.token_positional_emb = nn.Embedding(
-            self.max_step_length, hidden_dim, padding_idx=VOCAB["[PAD]"]
-        )
+        # No padding_idx: this table is indexed by slot number, not token id, so
+        # padding_idx=0 would permanently zero slot 0 -- which is always [CLS].
+        self.token_positional_emb = nn.Embedding(self.max_step_length, hidden_dim)
         self.steps_positional_emb = nn.Embedding(self.max_route_steps, hidden_dim)
+        if self.token_pool == "cls":
+            # Mean pooling cannot bind a token to its slot: mean(emb + pos) splits into
+            # mean(emb) + mean(pos), so word order is unrecoverable and the direction
+            # word -- the only part that says left vs right -- is averaged down to 1/T
+            # of a vector dominated by [CLS]/in/meters/[SEP], which every step shares.
+            # Attention lets the readout weight `left` instead.
+            heads = token_encoder_heads
+            while heads > 1 and hidden_dim % heads != 0:
+                heads -= 1
+            layer = nn.TransformerEncoderLayer(
+                d_model=hidden_dim,
+                nhead=heads,
+                dim_feedforward=hidden_dim * 4,
+                dropout=0.0,
+                activation="gelu",
+                batch_first=True,
+                norm_first=True,
+            )
+            self.token_encoder = nn.TransformerEncoder(layer, num_layers=token_encoder_layers)
+
         self.steps_position_emb = Mlp(
             in_features=2,
             hidden_features=hidden_dim,
@@ -80,11 +124,14 @@ class VocabularyRouteEncoder(nn.Module):
             self.token_emb(token_ids) + tokens_positional_emb
         )  # [n_routes,n_steps,n_tokens,dim]
 
-        # Masked mean pooling over tokens
-        tokens_mask = tokens_mask.unsqueeze(-1)  # [n_routes,n_steps,n_tokens,1]
-        x = (x * tokens_mask).sum(dim=2) / tokens_mask.sum(dim=2).clamp(
-            min=1
-        )  # [n_routes,n_steps,dim]
+        if self.token_pool == "cls":
+            x = self._encode_tokens(x, tokens_mask)  # [n_routes,n_steps,dim]
+        else:
+            # Masked mean pooling over tokens
+            tokens_mask_e = tokens_mask.unsqueeze(-1)  # [n_routes,n_steps,n_tokens,1]
+            x = (x * tokens_mask_e).sum(dim=2) / tokens_mask_e.sum(dim=2).clamp(
+                min=1
+            )  # [n_routes,n_steps,dim]
 
         # ----------------------------
         # Process steps dimension
@@ -109,6 +156,36 @@ class VocabularyRouteEncoder(nn.Module):
         assert x.ndim == 2
 
         return EncoderOutput(x=x)
+
+    def _encode_tokens(
+        self, x: torch.Tensor, tokens_mask: torch.Tensor
+    ) -> torch.Tensor:
+        """Self-attend over the tokens of each step and read out at [CLS].
+
+        Args:
+            x: [n_routes, n_steps, n_tokens, dim] token embeddings.
+            tokens_mask: [n_routes, n_steps, n_tokens], True for real tokens.
+        Returns:
+            [n_routes, n_steps, dim]
+        """
+        n_routes, n_steps, n_tokens, dim = x.shape
+        x = x.reshape(n_routes * n_steps, n_tokens, dim)
+        pad = ~tokens_mask.reshape(n_routes * n_steps, n_tokens)
+
+        # A padded step has no real tokens at all, and a row that is masked everywhere
+        # makes attention softmax over an all -inf row, which is NaN. Leave slot 0
+        # attendable for those rows and discard the result afterwards; the step is
+        # excluded downstream by steps_mask either way.
+        empty = pad.all(dim=1)
+        if empty.any():
+            pad = pad.clone()
+            pad[empty, 0] = False
+
+        x = self.token_encoder(x, src_key_padding_mask=pad)
+        x = x[:, 0, :]  # [CLS] sits at slot 0 of every step
+        if empty.any():
+            x = torch.where(empty.unsqueeze(-1), torch.zeros_like(x), x)
+        return x.reshape(n_routes, n_steps, dim)
 
     def tokenize_routes(
         self, route_descriptions: list[str]
@@ -159,8 +236,10 @@ class VocabularyRouteEncoder(nn.Module):
                 tokens.append(self._number_token(w, previous=tokens[-1]))
             else:
                 tokens.append(VOCAB.get(w, VOCAB["[UNK]"]))
-                if tokens[-1] == VOCAB["[UNK]"]:
-                    print(f"Unknown word '{w}' encountered during tokenization")
+                if tokens[-1] == VOCAB["[UNK]"] and w not in self._unknown_words:
+                    # Warn once per distinct word: this runs inside forward().
+                    self._unknown_words.add(w)
+                    logger.warning("unknown word %r during route tokenization", w)
 
         tokens.append(VOCAB["[SEP]"])
         return tokens
