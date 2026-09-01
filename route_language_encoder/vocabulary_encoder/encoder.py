@@ -1,3 +1,4 @@
+import bisect
 import logging
 from typing import Optional
 
@@ -34,7 +35,9 @@ class VocabularyRouteEncoder(nn.Module):
         self.token_pool = token_pool
 
         self.max_distance_vocab_value = max(DISTANCE_VOCAB.values())
-        self.max_distance_key = max(int(k) for k in DISTANCE_VOCAB)
+        # Bucket edges, ascending, for the nearest-bucket search in _number_token.
+        self._distance_keys = sorted(int(k) for k in DISTANCE_VOCAB)
+        self.max_distance_key = self._distance_keys[-1]
         max_vocab_value = max(
             max(VOCAB.values()), self.max_distance_vocab_value, max(EXIT_VOCAB.values())
         )
@@ -270,9 +273,10 @@ class VocabularyRouteEncoder(nn.Module):
         if word in DISTANCE_VOCAB:
             return DISTANCE_VOCAB[word]
         value = int(word)
-        if value > self.max_distance_key:
-            # Saturate rather than falling into the out-of-vocabulary bucket, so a long
-            # leg still reads as "far" instead of as an unparseable number.
+        if value >= self.max_distance_key:
             return DISTANCE_VOCAB[str(self.max_distance_key)]
-        # In range but not a multiple of 10 -- round to the nearest bucket.
-        return DISTANCE_VOCAB[str(int(round(value / 10.0)) * 10)]
+        # Buckets are unevenly spaced (see DISTANCE_VOCAB) -> snap to the nearest edge
+        pos = bisect.bisect_left(self._distance_keys, value)
+        lo, hi = self._distance_keys[pos - 1], self._distance_keys[pos]
+        nearest = lo if value - lo <= hi - value else hi
+        return DISTANCE_VOCAB[str(nearest)]
