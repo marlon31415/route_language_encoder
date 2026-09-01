@@ -34,7 +34,7 @@ class _DummyModel:
 class TestBertEncoder(unittest.TestCase):
     @patch("route_language_encoder.bert_encoder.encoder.AutoTokenizer.from_pretrained")
     @patch("route_language_encoder.bert_encoder.encoder.AutoModel.from_pretrained")
-    def test_step_and_route_outputs(self, mock_model, mock_tokenizer):
+    def test_step_outputs(self, mock_model, mock_tokenizer):
         mock_tokenizer.return_value = _DummyTokenizer()
         mock_model.return_value = _DummyModel(hidden_size=8)
 
@@ -46,15 +46,12 @@ class TestBertEncoder(unittest.TestCase):
         ]
         route_positions = torch.zeros((2, 20, 2))
 
-        step_output = encoder(routes, route_positions, pool_level="step")
+        step_output = encoder(routes, route_positions)
         self.assertEqual(step_output.x.shape, (2, 2, 8))
         self.assertEqual(step_output.steps_mask.shape, (2, 2))
         expected_mask = torch.tensor([[False, False], [False, True]])
         self.assertTrue(torch.equal(step_output.steps_mask, expected_mask))
 
-        route_output = encoder(routes, route_positions, pool_level="route")
-        self.assertEqual(route_output.x.shape, (2, 8))
-        self.assertIsNone(route_output.steps_mask)
 
     @patch("route_language_encoder.bert_encoder.encoder.AutoTokenizer.from_pretrained")
     @patch("route_language_encoder.bert_encoder.encoder.AutoModel.from_pretrained")
@@ -70,7 +67,7 @@ class TestBertEncoder(unittest.TestCase):
         ]
         route_positions = torch.zeros((2, 20, 2))
 
-        step_output = encoder(routes, route_positions, pool_level="step")
+        step_output = encoder(routes, route_positions)
         self.assertEqual(step_output.x.shape, (2, 2, 8))
         self.assertEqual(step_output.steps_mask.shape, (2, 2))
         expected_mask = torch.tensor([[False, False], [False, True]])

@@ -42,19 +42,15 @@ class RouteTextEncoder(nn.Module):
                 p.requires_grad = False
 
     def forward(
-        self, route_descriptions, route_maneuver_positions, pool_level="route"
+        self, route_descriptions, route_maneuver_positions
     ) -> EncoderOutput:
         """
         route_descriptions (List[str]): -> route description (str) -> steps (str; separated by ';')
         route_maneuver_positions (torch.Tensor): (B, max_steps, 2) positions of maneuvers/steps
-        pool_level: "step" or "route"
-            - "step": return batched embeddings per step, shape (B, max_steps, H)
-            - "route": return one embedding per route, shape (B, H)
-
         Returns:
             EncoderOutput: NamedTuple containing:
-                - x (torch.Tensor): embeddings
-                - steps_mask (Optional[torch.Tensor]): mask indicating padding (True=padding, False=valid)
+                - x (torch.Tensor): (B, max_steps, H), one embedding per route step
+                - steps_mask (torch.Tensor): (B, max_steps), True marks padding
         """
         # Truncate route steps
         assert route_maneuver_positions.shape[1] >= self.max_route_steps, (
@@ -108,17 +104,4 @@ class RouteTextEncoder(nn.Module):
         position_input = position_input[:, :max_steps]
         padded_embeddings = padded_embeddings + self.steps_position_emb(position_input)
 
-        if pool_level == "step":
-            return EncoderOutput(x=padded_embeddings, steps_mask=steps_mask)
-
-        elif pool_level == "route":
-            # Mean pool steps to get route embeddings
-            valid_mask = ~steps_mask
-            mask = valid_mask.unsqueeze(-1)
-            route_embeddings = (padded_embeddings * mask).sum(dim=1) / mask.sum(
-                dim=1
-            ).clamp(min=1)
-            return EncoderOutput(x=route_embeddings)  # (B, H)
-
-        else:
-            raise ValueError(f"pool_level must be 'step' or 'route', got {pool_level}")
+        return EncoderOutput(x=padded_embeddings, steps_mask=steps_mask)

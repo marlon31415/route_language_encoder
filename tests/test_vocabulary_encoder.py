@@ -17,7 +17,7 @@ class TestVocabularyEncoder(unittest.TestCase):
         ]
         route_positions = torch.zeros((2, 4, 2))
 
-        step_output = encoder(routes, route_positions, pool_level="step")
+        step_output = encoder(routes, route_positions)
         self.assertEqual(step_output.x.shape, (2, 4, 8))
         self.assertEqual(step_output.steps_mask.shape, (2, 4))
         expected_mask = torch.tensor(
@@ -28,9 +28,6 @@ class TestVocabularyEncoder(unittest.TestCase):
         )
         self.assertTrue(torch.equal(step_output.steps_mask, expected_mask))
 
-        route_output = encoder(routes, route_positions, pool_level="route")
-        self.assertEqual(route_output.x.shape, (2, 8))
-        self.assertIsNone(route_output.steps_mask)
 
     def test_max_route_steps_truncation(self):
         encoder = VocabularyRouteEncoder(
@@ -43,7 +40,7 @@ class TestVocabularyEncoder(unittest.TestCase):
         ]
         route_positions = torch.zeros((2, 6, 2))
 
-        step_output = encoder(routes, route_positions, pool_level="step")
+        step_output = encoder(routes, route_positions)
         self.assertEqual(step_output.x.shape, (2, 3, 8))
         self.assertEqual(step_output.steps_mask.shape, (2, 3))
         expected_mask = torch.tensor(

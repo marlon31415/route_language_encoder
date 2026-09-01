@@ -81,7 +81,7 @@ class TestTokenReadout:
                 hidden_dim=16, max_route_steps=1, token_pool=pool
             ).eval()
             with torch.no_grad():
-                x = enc(scrambled, pos, pool_level="step").x
+                x = enc(scrambled, pos).x
             diff = float((x[0, 0] - x[1, 0]).abs().max())
             assert (diff > 1e-4) is order_sensitive, (pool, diff)
 
@@ -90,14 +90,14 @@ class TestTokenReadout:
         enc = VocabularyRouteEncoder(hidden_dim=16, max_route_steps=3, token_pool="cls").eval()
         with torch.no_grad():
             out = enc(["Arrive at destination in 0 meters"], torch.zeros(1, 3, 2),
-                      pool_level="step")
+                      )
         assert torch.isfinite(out.x).all()
         assert bool(out.steps_mask[0, 1]) and bool(out.steps_mask[0, 2])
 
     def test_gradients_reach_the_token_encoder(self):
         enc = VocabularyRouteEncoder(hidden_dim=16, max_route_steps=2, token_pool="cls")
         enc(["Turn left in 80 meters; Arrive at destination in 0 meters"],
-            torch.zeros(1, 2, 2), pool_level="step").x.sum().backward()
+            torch.zeros(1, 2, 2)).x.sum().backward()
         total = sum(
             p.grad.norm().item() for p in enc.token_encoder.parameters() if p.grad is not None
         )

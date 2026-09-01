@@ -83,7 +83,6 @@ class VocabularyRouteEncoder(nn.Module):
         self,
         route_descriptions: list[str],
         route_maneuver_positions: torch.Tensor,
-        pool_level: str = "route",
         route_maneuver_headings: Optional[torch.Tensor] = None,
     ) -> EncoderOutput:
         """
@@ -91,15 +90,13 @@ class VocabularyRouteEncoder(nn.Module):
         Args:
             route_descriptions (list[str]): -> route description (str) -> list of steps (str; separated by ';')
             route_maneuver_positions (torch.Tensor): (n_routes, n_maneuvers, 2) Tensor indicating positions of maneuvers/steps in the routes.
-            pool_level (str): "step" or "route" to control output granularity.
             route_maneuver_headings (Optional[torch.Tensor]): (n_routes, n_maneuvers) heading of
                 travel after each maneuver, in the same ego-local frame as the positions. Zeros
                 when unavailable, which the model sees as "pointing straight ahead".
         Returns:
             EncoderOutput: NamedTuple containing:
-                - x (torch.Tensor): A tensor of shape (n_routes, hidden_dim) if pool_level is "route",
-                                    otherwise (n_routes, n_steps, hidden_dim) representing the encoded route descriptions
-                - steps_mask (Optional[torch.Tensor]): A mask tensor indicating valid steps if pool_level is "step", otherwise None
+                - x (torch.Tensor): (n_routes, n_steps, hidden_dim), one embedding per route step
+                - steps_mask (torch.Tensor): (n_routes, n_steps), True marks padding
         """
         device = self.token_emb.weight.device
         # ----------------------------
@@ -169,19 +166,8 @@ class VocabularyRouteEncoder(nn.Module):
         )  # [n_routes, n_steps, 4]
         steps_position_emb = self.steps_position_emb(steps_pose)
         x = x + steps_positional_emb + steps_position_emb  # [n_routes,n_steps,dim]
-        if pool_level == "step":
-            assert x.ndim == 3
-            return EncoderOutput(x=x, steps_mask=~steps_mask.bool())
-
-        if pool_level != "route":
-            raise ValueError(f"pool_level must be 'step' or 'route', got {pool_level}")
-
-        # Masked mean pooling over steps
-        mask = steps_mask.unsqueeze(-1)  # [n_routes,n_steps,1]
-        x = (x * mask).sum(dim=1) / mask.sum(dim=1).clamp(min=1)  # [n_routes,dim]
-        assert x.ndim == 2
-
-        return EncoderOutput(x=x)
+        assert x.ndim == 3
+        return EncoderOutput(x=x, steps_mask=~steps_mask.bool())
 
     def _encode_tokens(
         self, x: torch.Tensor, tokens_mask: torch.Tensor

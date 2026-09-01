@@ -1,5 +1,5 @@
 import re
-from typing import NamedTuple, Optional
+from typing import NamedTuple
 
 import torch
 
@@ -10,8 +10,14 @@ _STEP_DISTANCE_RE = re.compile(r"\bin (\d+) meters\b")
 
 
 class EncoderOutput(NamedTuple):
+    """One embedding per route step, plus the padding mask that goes with it.
+
+    ``steps_mask`` follows nn.MultiheadAttention's key_padding_mask convention:
+    True marks a padded step.
+    """
+
     x: torch.Tensor
-    steps_mask: Optional[torch.Tensor] = None
+    steps_mask: torch.Tensor
 
 
 def separate_steps(route_description: str) -> list[str]:
