@@ -25,8 +25,11 @@ class VocabularyRouteEncoder(nn.Module):
         token_pool="cls",
         token_encoder_layers=2,
         token_encoder_heads=4,
+        use_step_pose=True,
     ):
         super().__init__()
+
+        self.use_step_pose = use_step_pose
 
         self.max_route_steps = max_route_steps
         self.max_step_length = max_step_length
@@ -74,13 +77,14 @@ class VocabularyRouteEncoder(nn.Module):
         # (x, y, cos heading, sin heading). Heading is fed as its cosine/sine rather than
         # the raw angle so the encoding stays continuous across the +/-pi wrap, matching
         # how the scene encoder represents agent and lane orientation.
-        self.steps_position_emb = Mlp(
-            in_features=4,
-            hidden_features=hidden_dim,
-            out_features=hidden_dim,
-            act_layer=nn.GELU,
-            drop=0.0,
-        )
+        if self.use_step_pose:
+            self.steps_position_emb = Mlp(
+                in_features=4,
+                hidden_features=hidden_dim,
+                out_features=hidden_dim,
+                act_layer=nn.GELU,
+                drop=0.0,
+            )
 
     def forward(
         self,
@@ -159,16 +163,17 @@ class VocabularyRouteEncoder(nn.Module):
         steps_positional_emb = self.steps_positional_emb(steps_arange)[
             None, :, :
         ]  # [1,n_steps,dim]
-        steps_pose = torch.cat(
-            [
-                route_maneuver_positions,
-                torch.cos(route_maneuver_headings).unsqueeze(-1),
-                torch.sin(route_maneuver_headings).unsqueeze(-1),
-            ],
-            dim=-1,
-        )  # [n_routes, n_steps, 4]
-        steps_position_emb = self.steps_position_emb(steps_pose)
-        x = x + steps_positional_emb + steps_position_emb  # [n_routes,n_steps,dim]
+        x = x + steps_positional_emb  # [n_routes,n_steps,dim]
+        if self.use_step_pose:
+            steps_pose = torch.cat(
+                [
+                    route_maneuver_positions,
+                    torch.cos(route_maneuver_headings).unsqueeze(-1),
+                    torch.sin(route_maneuver_headings).unsqueeze(-1),
+                ],
+                dim=-1,
+            )  # [n_routes, n_steps, 4]
+            x = x + self.steps_position_emb(steps_pose)
         assert x.ndim == 3
         return EncoderOutput(x=x, steps_mask=~steps_mask.bool())
 
